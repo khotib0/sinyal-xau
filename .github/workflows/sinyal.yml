@@ -1,0 +1,37 @@
+name: Sinyal XAU
+
+on:
+  schedule:
+    - cron: "*/5 * * * 1-5"   # tiap 5 menit, Senin-Jumat (UTC)
+  workflow_dispatch:           # tombol jalankan manual
+
+concurrency:
+  group: sinyal-xau
+  cancel-in-progress: false
+
+jobs:
+  cek:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Pasang library
+        run: pip install pandas requests yfinance
+
+      - name: Pulihkan penanda sinyal terakhir
+        uses: actions/cache@v4
+        with:
+          path: last.txt
+          key: last-${{ github.run_id }}
+          restore-keys: last-
+
+      - name: Jalankan bot
+        run: python sinyal.py
+        env:
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
