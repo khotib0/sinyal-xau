@@ -8,14 +8,25 @@ CHAT = os.environ["TG_CHAT_ID"]
 SIMBOL = "GC=F"
 MIN_SKOR = 80        # di bawah 70 = No Trade, 80 = High Quality
 JENDELA_MENIT = 6    # kirim hanya jika candle M5 baru saja close
+FILE_TERAKHIR = "last.txt"  # penanda sinyal terakhir (anti kirim ganda)
+
+# nama pola untuk SELL (logika SELL memakai harga yang dicermin)
+PETA_SELL = {
+    "Bullish Engulfing": "Bearish Engulfing",
+    "Hammer / Pin Bar": "Shooting Star / Pin Bar",
+    "Morning Star": "Evening Star",
+    "Bullish Rejection": "Bearish Rejection",
+    "Bullish Momentum": "Bearish Momentum",
+}
 
 
 def kirim(teks):
-    requests.post(
+    r = requests.post(
         f"https://api.telegram.org/bot{TOKEN}/sendMessage",
         data={"chat_id": CHAT, "text": teks},
         timeout=30,
     )
+    r.raise_for_status()  # gagal kirim = workflow merah, bukan diam
 
 
 def ambil(interval, period):
@@ -136,11 +147,27 @@ def pesan(arah, r, harga):
     risk = 1.5 * r["atr"]
     sl = harga - risk if arah == "BUY" else harga + risk
     tp = harga + 2 * risk if arah == "BUY" else harga - 2 * risk
+    nama_pola = PETA_SELL.get(r["pola"], r["pola"]) if arah == "SELL" else r["pola"]
     rinci = "\n".join(f"- {n}: {x}/{m}" for n, x, m in r["poin"])
     return (f"SINYAL XAU {arah} ({kat}, skor {s}/100)\n"
-            f"Pola M5: {r['pola']}\n"
-            f"Harga: {harga:.2f}\nSL: {sl:.2f}\nTP: {tp:.2f} (RR 1:2)\n\n{rinci}\n\n"
+            f"Pola M5: {nama_pola}\n"
+            f"Harga: {harga:.2f}\n"
+            f"SL: {sl:.2f} (jarak {risk:.2f})\n"
+            f"TP: {tp:.2f} (jarak {2 * risk:.2f}, RR 1:2)\n\n"
+            f"{rinci}\n\n"
             "Data GC=F, bisa beda dari XAUUSD broker. Cek chart dulu.")
+
+
+def baca_terakhir():
+    if os.path.exists(FILE_TERAKHIR):
+        with open(FILE_TERAKHIR) as f:
+            return f.read().strip()
+    return ""
+
+
+def simpan_terakhir(kunci):
+    with open(FILE_TERAKHIR, "w") as f:
+        f.write(kunci)
 
 
 raw = {"h1": ambil("1h", "60d"), "m15": ambil("15m", "30d"),
@@ -149,6 +176,7 @@ harga = float(raw["m5"]["Close"].iloc[-1])
 akhir = raw["m5"].index[-1] + pd.Timedelta(minutes=5)
 umur = (pd.Timestamp.now(tz="UTC") - akhir).total_seconds() / 60
 manual = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+terakhir = baca_terakhir()
 
 ringkas = []
 for arah in ("BUY", "SELL"):
@@ -156,8 +184,11 @@ for arah in ("BUY", "SELL"):
     r = nilai(tambah(d["h1"]), tambah(d["m15"]), tambah(d["m5"]))
     ringkas.append(f"{arah}: skor {r['skor']}, syarat wajib "
                    f"{'OK' if r['wajib'] else 'belum'}")
-    if r["wajib"] and r["skor"] >= MIN_SKOR and umur <= JENDELA_MENIT:
+    kunci = f"{arah}|{raw['m5'].index[-1]}"
+    if (r["wajib"] and r["skor"] >= MIN_SKOR and umur <= JENDELA_MENIT
+            and kunci != terakhir):
         kirim(pesan(arah, r, harga))
+        simpan_terakhir(kunci)
 
 print("\n".join(ringkas), f"| umur candle M5: {umur:.1f} menit")
 if manual:
